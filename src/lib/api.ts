@@ -6,7 +6,26 @@ function normalizeApiBase(rawValue?: string): string {
   const withProtocol = /^https?:\/\//i.test(trimmed)
     ? trimmed
     : `https://${trimmed}`;
-  return withProtocol.replace(/\/+$/, '').replace(/\/api$/i, '');
+  const normalized = withProtocol.replace(/\/+$/, '').replace(/\/api$/i, '');
+
+  // Evita apontar para localhost quando o site já está publicado na Vercel/nuvem
+  if (typeof window !== 'undefined') {
+    const pageHost = window.location.hostname;
+    const isPageLocal =
+      pageHost === 'localhost' || pageHost === '127.0.0.1';
+    try {
+      const targetHost = new URL(normalized).hostname;
+      const isTargetLocal =
+        targetHost === 'localhost' || targetHost === '127.0.0.1';
+      if (!isPageLocal && isTargetLocal) {
+        return '';
+      }
+    } catch {
+      return '';
+    }
+  }
+
+  return normalized;
 }
 
 const API_BASE = normalizeApiBase(import.meta.env.VITE_API_URL);
@@ -39,6 +58,23 @@ export function formatBRL(value: number): string {
   }).format(value);
 }
 
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit,
+  timeoutMs = 15000,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function request<T>(
   endpoint: string,
   options: RequestInit = {},
@@ -52,16 +88,49 @@ async function request<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE}${endpoint}`, {
-      ...options,
-      headers,
-    });
-  } catch {
-    throw new Error(
-      'Não foi possível conectar ao servidor da API. Verifique sua conexão ou a variável VITE_API_URL.',
-    );
+  const requestInit: RequestInit = {
+    ...options,
+    headers,
+  };
+
+  let response: Response | null = null;
+
+  if (API_BASE) {
+    try {
+      const externalRes = await fetchWithTimeout(
+        `${API_BASE}${endpoint}`,
+        requestInit,
+      );
+      // Se o backend externo estiver fora do ar (502/503/504), tenta a API na mesma origem (/api)
+      if (
+        externalRes.status === 502 ||
+        externalRes.status === 503 ||
+        externalRes.status === 504
+      ) {
+        response = await fetchWithTimeout(endpoint, requestInit).catch(
+          () => externalRes,
+        );
+      } else {
+        response = externalRes;
+      }
+    } catch {
+      // Se VITE_API_URL falhar por rede/CORS, faz fallback automático para /api na mesma origem
+      try {
+        response = await fetchWithTimeout(endpoint, requestInit);
+      } catch {
+        throw new Error(
+          `Não foi possível conectar ao servidor da API (${API_BASE}). Verifique se o backend está online ou remova/corrija VITE_API_URL.`,
+        );
+      }
+    }
+  } else {
+    try {
+      response = await fetchWithTimeout(endpoint, requestInit);
+    } catch {
+      throw new Error(
+        'Não foi possível conectar ao servidor da API. Verifique sua conexão com a internet e tente novamente.',
+      );
+    }
   }
 
   const contentType = response.headers.get('content-type') || '';
