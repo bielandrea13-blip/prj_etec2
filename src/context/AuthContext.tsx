@@ -34,7 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     api
       .me()
       .then((res) => {
-        if (!cancelled) {
+        if (!cancelled && res.user) {
           setUser(res.user);
         }
       })
@@ -57,6 +57,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await api.login(email, password);
+    if (!res.token || !res.user) {
+      throw new Error('Resposta de autenticação incompleta do servidor.');
+    }
     setStoredToken(res.token);
     setUser(res.user);
   }, []);
@@ -64,6 +67,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = useCallback(
     async (name: string, email: string, password: string) => {
       const res = await api.register(name, email, password);
+      if (!res.token || !res.user) {
+        throw new Error('Resposta de cadastro incompleta do servidor.');
+      }
       setStoredToken(res.token);
       setUser(res.user);
     },

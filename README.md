@@ -12,12 +12,13 @@ Aplicação web **Full Stack** desenvolvida como Projeto Prático utilizando Int
 
 ---
 
-## 2. Stack Tecnológica
+## 2. Estrutura do Projeto e Stack Tecnológica
 
-- **Frontend:** React 19 + TypeScript + Vite + React Router DOM + Tailwind CSS
-- **Backend:** Node.js + Express (`server.ts`) com CORS configurável e porta dinâmica (`process.env.PORT`)
+- **Frontend (`src/`):** React 19 + TypeScript + Vite + React Router DOM + Tailwind CSS
+- **Backend Separado (`backend/`):** Projeto Node.js + Express independente (`backend/package.json`, `backend/src/index.ts`, `backend/src/app.ts`, `backend/src/auth.ts`, `backend/src/db.ts`) com CORS configurável e porta dinâmica (`process.env.PORT`)
+- **Função Serverless na Vercel (`api/index.ts`):** Expõe as mesmas rotas `/api/*` diretamente na Vercel caso o projeto seja implantado em um único domínio
 - **Autenticação:** Validação de e-mail e senha no backend com hash `scrypt` + token assinado HMAC-SHA256 (`Authorization: Bearer <token>`)
-- **Banco de Dados (NoSQL):** MongoDB (MongoDB Atlas via driver oficial `mongodb` quando `MONGODB_URI` está configurada) com fallback automático para armazenamento NoSQL local em JSON (`data/database.json`) em ambiente de desenvolvimento.
+- **Banco de Dados (NoSQL):** MongoDB (MongoDB Atlas via driver oficial `mongodb` quando `MONGODB_URI` está configurada) com fallback automático para armazenamento NoSQL local em JSON.
 
 ---
 
@@ -38,6 +39,8 @@ Aplicação web **Full Stack** desenvolvida como Projeto Prático utilizando Int
 
 ## 4. Como Rodar Localmente
 
+### Opção 1 — Tudo junto na raiz (Frontend + Backend)
+
 ```bash
 # 1. Instalar dependências
 npm install
@@ -49,33 +52,38 @@ cp .env.example .env
 npm run dev
 ```
 
+### Opção 2 — Apenas o Backend separado (`backend/`)
+
+```bash
+cd backend
+npm install
+npm run dev
+```
+
 Conta de demonstração pré-cadastrada para testes rápidos:
 - **E-mail:** `admin@kromastudio.com.br`
 - **Senha:** `kroma2026`
 
 ---
 
-## 5. Guia de Deploy em Produção (MongoDB Atlas + Railway + Vercel)
+## 5. Guia de Deploy em Produção (MongoDB Atlas + Vercel / Railway)
 
 ### A. Banco de Dados (MongoDB Atlas)
 1. Crie um cluster gratuito no **MongoDB Atlas**.
-2. Em **Network Access**, libere o acesso `0.0.0.0/0` para permitir conexões a partir dos servidores da Railway.
+2. Em **Network Access**, libere o acesso `0.0.0.0/0` para permitir conexões externas.
 3. Copie a *Connection String* (`MONGODB_URI`).
 
-### B. Backend (Railway)
-1. Conecte o repositório do GitHub na **Railway**.
-2. Em **Variables**, configure:
-   - `MONGODB_URI` = sua string de conexão do MongoDB Atlas
+### B. Opção 1 — Deploy Completo Direto na Vercel (Frontend + API `/api`)
+1. Importe o repositório na **Vercel**.
+2. Em **Environment Variables**, configure:
+   - `MONGODB_URI` = sua string de conexão do MongoDB Atlas (recomendado para persistência permanente; sem ela, a API usa `/tmp` apenas em memória temporária)
    - `JWT_SECRET` = chave secreta forte e aleatória
-   - `CORS_ORIGIN` = URL pública do frontend na Vercel (ex: `https://kroma-catalogo.vercel.app`)
-3. O servidor lê automaticamente `process.env.PORT`.
-4. Gere o domínio público em **Settings → Networking → Generate Domain**.
+3. Deixe `VITE_API_URL` vazia. O arquivo `vercel.json` direciona `/api/*` para `api/index.ts` e as demais rotas para `/index.html`.
 
-### C. Frontend (Vercel)
-1. Importe o mesmo repositório na **Vercel**.
-2. Em **Environment Variables**, adicione:
-   - `VITE_API_URL` = URL pública gerada pela Railway (ex: `https://seu-backend.up.railway.app`)
-3. O arquivo `vercel.json` na raiz garante o redirecionamento de todas as rotas do React Router para `/index.html`, evitando erros `404` ao recarregar páginas internas.
+### C. Opção 2 — Backend Separado na Railway (`backend/`) + Frontend na Vercel
+1. Na **Railway**, configure o **Root Directory** como `backend`.
+2. Em **Variables** na Railway, configure `MONGODB_URI`, `JWT_SECRET` e `CORS_ORIGIN` (URL da Vercel).
+3. Na **Vercel**, configure `VITE_API_URL` com a URL pública gerada pela Railway (ex: `https://seu-backend.up.railway.app`).
 
 ---
 

@@ -1,6 +1,15 @@
 import type { AuthResponse, Product, ProductInput, User } from '../types.ts';
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+function normalizeApiBase(rawValue?: string): string {
+  const trimmed = (rawValue || '').trim();
+  if (!trimmed) return '';
+  const withProtocol = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+  return withProtocol.replace(/\/+$/, '').replace(/\/api$/i, '');
+}
+
+const API_BASE = normalizeApiBase(import.meta.env.VITE_API_URL);
 const TOKEN_KEY = 'kroma_auth_token';
 
 export function getStoredToken(): string | null {
@@ -43,14 +52,32 @@ async function request<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${endpoint}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new Error(
+      'Não foi possível conectar ao servidor da API. Verifique sua conexão ou a variável VITE_API_URL.',
+    );
+  }
 
-  const data = (await response.json().catch(() => ({}))) as {
-    error?: string;
-  } & T;
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      `O servidor respondeu em formato inesperado (${response.status}). Verifique se o backend da API está ativo.`,
+    );
+  }
+
+  const data = (await response.json().catch(() => null)) as
+    | ({ error?: string } & T)
+    | null;
+
+  if (!data) {
+    throw new Error('Resposta JSON inválida recebida do servidor.');
+  }
 
   if (!response.ok) {
     throw new Error(

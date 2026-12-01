@@ -1,8 +1,9 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { type Collection, type Db, MongoClient } from 'mongodb';
-import { hashPassword } from './auth.ts';
+import { hashPassword } from './auth.js';
 
 export interface UserDoc {
   id: string;
@@ -33,12 +34,22 @@ interface LocalDatabaseSchema {
   products: ProductDoc[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+function resolveDataDir(): string {
+  // Em ambientes serverless somente leitura (como Vercel), usa o diretório temporário gravável
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return path.join(os.tmpdir(), 'kroma-data');
+  }
+  return path.resolve(process.cwd(), 'data');
+}
+
+const DATA_DIR = resolveDataDir();
 const DATA_FILE = path.join(DATA_DIR, 'database.json');
 
 let mongoClient: MongoClient | null = null;
 let mongoDb: Db | null = null;
 let storageMode: 'mongodb' | 'local-nosql' = 'local-nosql';
+let initPromise: Promise<void> | null = null;
+let memoryFallback: LocalDatabaseSchema | null = null;
 
 function createInitialSeed(): LocalDatabaseSchema {
   const now = new Date();
@@ -138,23 +149,38 @@ function createInitialSeed(): LocalDatabaseSchema {
 }
 
 function readLocalDb(): LocalDatabaseSchema {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (!fs.existsSync(DATA_FILE)) {
+      const initial = memoryFallback ?? createInitialSeed();
+      fs.writeFileSync(DATA_FILE, JSON.stringify(initial, null, 2), 'utf8');
+      memoryFallback = initial;
+      return initial;
+    }
+    const raw = fs.readFileSync(DATA_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as LocalDatabaseSchema;
+    memoryFallback = parsed;
+    return parsed;
+  } catch {
+    if (!memoryFallback) {
+      memoryFallback = createInitialSeed();
+    }
+    return memoryFallback;
   }
-  if (!fs.existsSync(DATA_FILE)) {
-    const initial = createInitialSeed();
-    fs.writeFileSync(DATA_FILE, JSON.stringify(initial, null, 2), 'utf8');
-    return initial;
-  }
-  const raw = fs.readFileSync(DATA_FILE, 'utf8');
-  return JSON.parse(raw) as LocalDatabaseSchema;
 }
 
 function writeLocalDb(data: LocalDatabaseSchema): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  memoryFallback = data;
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
+  } catch {
+    // Mantém dados em memória caso o filesystem não permita escrita
   }
-  fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
 }
 
 function getUsersCollection(): Collection<UserDoc> | null {
@@ -165,7 +191,7 @@ function getProductsCollection(): Collection<ProductDoc> | null {
   return mongoDb ? mongoDb.collection<ProductDoc>('products') : null;
 }
 
-export async function initDatabase(): Promise<void> {
+async function performInit(): Promise<void> {
   const mongoUri = process.env.MONGODB_URI?.trim();
   if (mongoUri) {
     try {
@@ -200,7 +226,14 @@ export async function initDatabase(): Promise<void> {
 
   storageMode = 'local-nosql';
   readLocalDb();
-  console.log('Banco de dados inicializado: Persistência NoSQL Local (data/database.json)');
+  console.log(`Banco de dados inicializado: Persistência NoSQL Local (${DATA_FILE})`);
+}
+
+export function initDatabase(): Promise<void> {
+  if (!initPromise) {
+    initPromise = performInit();
+  }
+  return initPromise;
 }
 
 export function getStorageMode(): 'mongodb' | 'local-nosql' {
